@@ -37,7 +37,6 @@
   /* header */
   .top{display:flex;align-items:baseline;justify-content:space-between;margin:0 2px 12px}
   .title{font-size:22px;font-weight:700;margin:0}
-  .count{font-size:13.5px;color:var(--sub);margin:0}
 
   /* composer */
   .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px}
@@ -63,9 +62,8 @@
   }
 
   /* filters */
-  nav{position:sticky;top:0;z-index:2;background:var(--bg);padding:14px 0 8px;margin-top:4px}
-  .tabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
-  .tabs::-webkit-scrollbar{display:none}
+  nav{padding:14px 0 8px;margin-top:4px}
+  .tabs{display:flex;flex-wrap:wrap;gap:6px}
   .tab{
     flex:none;background:transparent;border:1px solid var(--line);border-radius:999px;
     padding:6px 12px;font-size:14px;cursor:pointer;white-space:nowrap;
@@ -161,6 +159,14 @@
   .toast.show{opacity:1;transform:translate(-50%,0);pointer-events:auto}
   .toast button{background:none;border:0;color:#9CC8FF;font-weight:700;font-size:14px;cursor:pointer;padding:0;white-space:nowrap}
   .toast button[hidden]{display:none}
+  .pager{display:flex;justify-content:center;gap:6px;margin-top:14px}
+  .pager:empty{display:none}
+  .pg{
+    min-width:38px;height:38px;padding:0 8px;background:var(--card);border:1px solid var(--line);
+    border-radius:8px;font-size:15px;cursor:pointer;font-variant-numeric:tabular-nums;
+  }
+  .pg.on{background:var(--on);border-color:var(--on);color:#fff;font-weight:700}
+  .pg:disabled{opacity:.35;cursor:default}
   :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 </style>
 </head>
@@ -168,7 +174,6 @@
 
 <header class="top">
   <h1 class="title">떠오른 것</h1>
-  <p class="count" id="count"></p>
 </header>
 
 <section class="card">
@@ -188,6 +193,7 @@
 
 <main id="list"></main>
 <p class="empty" id="empty" hidden></p>
+<div class="pager" id="pager"></div>
 
 <details class="settings">
   <summary>설정 · 기록 보관</summary>
@@ -246,7 +252,8 @@
   var DEF_PLACES = ['집','이동 중','회사'];   // '기타'는 항상 마지막에 고정
 
   var S  = {cats:JSON.parse(JSON.stringify(DEF_CATS)), places:DEF_PLACES.slice(), items:[]};
-  var ui = {tab:'all', q:'', cat:NONE, place:'', editing:null, open:{}};
+  var ui = {tab:'all', q:'', cat:NONE, place:'', editing:null, open:{}, page:1};
+  var PER_PAGE = 10;
 
   /* ---------- helpers ---------- */
   function $(id){ return document.getElementById(id); }
@@ -398,7 +405,7 @@
     S.items.push(it);
     if(!save()){ S.items.pop(); return; }
     inp.value = ''; etcInp.value = ''; autosize();
-    ui.cat = NONE; ui.place = '';
+    ui.cat = NONE; ui.place = ''; ui.page = 1;
     renderDraft(); render();
     toast('저장했습니다 · ' + catName(it.cat));
   }
@@ -420,11 +427,11 @@
       var b = el('button', 'tab' + (on ? ' on' : ''), d.n);
       b.type = 'button'; b.setAttribute('aria-pressed', on);
       b.appendChild(el('span', 'n', String(d.c)));
-      b.addEventListener('click', function(){ ui.tab = d.k; ui.editing = null; render(); });
+      b.addEventListener('click', function(){ ui.tab = d.k; ui.editing = null; ui.page = 1; render(); });
       box.appendChild(b);
     });
   }
-  $('q').addEventListener('input', function(e){ ui.q = e.target.value; renderList(); });
+  $('q').addEventListener('input', function(e){ ui.q = e.target.value; ui.page = 1; renderList(); });
 
   /* ---------- list ---------- */
   function visible(){
@@ -446,6 +453,7 @@
   function renderList(){
     var box = $('list'), empty = $('empty');
     box.textContent = '';
+    $('pager').textContent = '';
     var arr = visible();
     if(!arr.length){
       empty.hidden = false;
@@ -456,6 +464,11 @@
       return;
     }
     empty.hidden = true;
+    var pages = Math.ceil(arr.length / PER_PAGE);
+    if(ui.page > pages) ui.page = pages;
+    if(ui.page < 1) ui.page = 1;
+    renderPager(pages);
+    arr = arr.slice((ui.page - 1) * PER_PAGE, ui.page * PER_PAGE);
     arr.forEach(function(i){
       box.appendChild(itemNode(i));
       if(ui.editing === i.id) box.appendChild(editNode(i));
@@ -464,6 +477,29 @@
     box.querySelectorAll('.txt.clamp').forEach(function(t){
       if(t.scrollHeight > t.clientHeight + 2) t.nextSibling.hidden = false;
     });
+  }
+
+  function renderPager(pages){
+    var box = $('pager');
+    if(pages <= 1) return;
+    function go(n){
+      ui.page = n; ui.editing = null; renderList();
+      document.querySelector('nav').scrollIntoView({block:'start'});
+    }
+    function btn(label, n, opts){
+      var b = el('button', 'pg' + (opts && opts.on ? ' on' : ''), label);
+      b.type = 'button';
+      if(opts && opts.aria) b.setAttribute('aria-label', opts.aria);
+      if(opts && opts.on) b.setAttribute('aria-current', 'page');
+      if(n < 1 || n > pages || (opts && opts.on)) b.disabled = !(opts && opts.on);
+      else b.addEventListener('click', function(){ go(n); });
+      box.appendChild(b);
+    }
+    var start = Math.max(1, Math.min(ui.page - 2, pages - 4));
+    var end = Math.min(pages, start + 4);
+    btn('‹', ui.page - 1, {aria:'이전 쪽'});
+    for(var n = start; n <= end; n++) btn(String(n), n, {on: n === ui.page, aria: n + '쪽'});
+    btn('›', ui.page + 1, {aria:'다음 쪽'});
   }
 
   function itemNode(i){
@@ -701,10 +737,7 @@
   });
 
   /* ---------- render & init ---------- */
-  function renderCount(){
-    $('count').textContent = '남은 것 ' + S.items.filter(function(i){ return !i.done; }).length + '개';
-  }
-  function render(){ renderCount(); renderTabs(); renderList(); }
+  function render(){ renderTabs(); renderList(); }
   document.addEventListener('visibilitychange', function(){ if(!document.hidden) render(); });
 
   load();
