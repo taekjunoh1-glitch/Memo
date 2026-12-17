@@ -88,6 +88,7 @@
     display:flex;align-items:center;justify-content:center;
   }
   .item.done .chk{background:var(--on);border-color:var(--on)}
+  .chkSpace{flex:none;width:24px}
   .body{flex:1;min-width:0}
   .txt{white-space:pre-wrap;overflow-wrap:anywhere}
   .txt.clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
@@ -250,6 +251,13 @@
     {id:'go',    name:'맛집·가 볼 곳'}
   ];
   var DEF_PLACES = ['집','이동 중','회사'];   // '기타'는 항상 마지막에 고정
+  // 체크할 수 있는 분류와 체크했을 때의 표시 (분류 이름을 바꿔도 id로 유지)
+  var CHECK = {
+    q:    {mark:'확인함', on:'확인함 표시 · 맨 뒤로 이동', aria:'확인함으로 표시'},
+    todo: {mark:'끝냄',   on:'끝냄 표시 · 맨 뒤로 이동', aria:'끝낸 것으로 표시'}
+  };
+  function canCheck(cat){ return Object.prototype.hasOwnProperty.call(CHECK, cat); }
+  function normalize(i){ if(i.done && !canCheck(i.cat)){ i.done = false; i.doneAt = null; } return i; }
 
   var S  = {cats:JSON.parse(JSON.stringify(DEF_CATS)), places:DEF_PLACES.slice(), items:[]};
   var ui = {tab:'all', q:'', cat:NONE, place:'', editing:null, open:{}, page:1};
@@ -317,6 +325,10 @@
       doneAt: typeof o.doneAt === 'number' ? o.doneAt : null
     };
   }
+  function cleanNorm(o){
+    var i = cleanItem(o);
+    return i ? normalize(i) : null;
+  }
   function cleanCats(arr){
     return (Array.isArray(arr) ? arr : []).filter(function(c){
       return c && isStr(c.id) && isStr(c.name) && c.name.trim();
@@ -334,7 +346,7 @@
         var c = cleanCats(o && o.cats);
         if(c.length) S.cats = c;
         if(o && Array.isArray(o.places)) S.places = o.places.filter(function(p){ return isStr(p) && p.trim() && p !== '기타'; });
-        if(o && Array.isArray(o.items)) S.items = o.items.map(cleanItem).filter(Boolean);
+        if(o && Array.isArray(o.items)) S.items = o.items.map(cleanNorm).filter(Boolean);
       }
     }catch(e){}
     ensureNone();
@@ -413,13 +425,11 @@
 
   /* ---------- tabs ---------- */
   function renderTabs(){
-    if(ui.tab !== 'all' && ui.tab !== 'done' && !S.cats.some(function(c){ return c.id === ui.tab; })) ui.tab = 'all';
-    var open = S.items.filter(function(i){ return !i.done; });
-    var defs = [{k:'all', n:'전체', c:open.length}];
+    if(ui.tab !== 'all' && !S.cats.some(function(c){ return c.id === ui.tab; })) ui.tab = 'all';
+    var defs = [{k:'all', n:'전체', c:S.items.length}];
     S.cats.forEach(function(c){
-      defs.push({k:c.id, n:c.name, c:open.filter(function(i){ return i.cat === c.id; }).length});
+      defs.push({k:c.id, n:c.name, c:S.items.filter(function(i){ return i.cat === c.id; }).length});
     });
-    defs.push({k:'done', n:'끝낸 것', c:S.items.length - open.length});
 
     var box = $('tabs'); box.textContent = '';
     defs.forEach(function(d){
@@ -437,16 +447,16 @@
   function visible(){
     var q = ui.q.trim().toLowerCase();
     var arr = S.items.filter(function(i){
-      if(ui.tab === 'done'){ if(!i.done) return false; }
-      else{
-        if(i.done) return false;
-        if(ui.tab !== 'all' && i.cat !== ui.tab) return false;
-      }
+      if(ui.tab !== 'all' && i.cat !== ui.tab) return false;
       if(q && (i.text + ' ' + catName(i.cat) + ' ' + placeLabel(i.place)).toLowerCase().indexOf(q) === -1) return false;
       return true;
     });
-    if(ui.tab === 'done') arr.sort(function(a,b){ return (b.doneAt||0) - (a.doneAt||0); });
-    else arr.sort(function(a,b){ return b.at - a.at; });
+    // 체크 안 한 메모(최신순) → 체크한 메모(최근에 체크한 순)
+    arr.sort(function(a,b){
+      if(a.done !== b.done) return a.done ? 1 : -1;
+      if(a.done) return (b.doneAt||0) - (a.doneAt||0);
+      return b.at - a.at;
+    });
     return arr;
   }
 
@@ -458,8 +468,7 @@
     if(!arr.length){
       empty.hidden = false;
       empty.textContent = ui.q.trim() ? '검색 결과가 없습니다.'
-        : ui.tab === 'done' ? '아직 끝낸 것이 없습니다.\n체크한 항목이 여기에 모입니다.'
-        : S.items.length ? '이 분류에는 남은 메모가 없습니다.'
+        : S.items.length ? '이 분류에는 메모가 없습니다.'
         : '아직 메모가 없습니다.\n떠오른 것을 위에 적고 저장을 눌러 보세요.';
       return;
     }
@@ -505,11 +514,16 @@
   function itemNode(i){
     var row = el('div', 'item' + (i.done ? ' done' : ''));
 
-    var chk = el('button', 'chk', i.done ? '✓' : '');
-    chk.type = 'button';
-    chk.setAttribute('aria-pressed', i.done);
-    chk.setAttribute('aria-label', i.done ? '목록으로 되돌리기' : '끝낸 것으로 옮기기');
-    chk.addEventListener('click', function(){ toggleDone(i.id); });
+    var chk;
+    if(canCheck(i.cat)){
+      chk = el('button', 'chk', i.done ? '✓' : '');
+      chk.type = 'button';
+      chk.setAttribute('aria-pressed', i.done);
+      chk.setAttribute('aria-label', i.done ? '체크 풀기' : CHECK[i.cat].aria);
+      chk.addEventListener('click', function(){ toggleDone(i.id); });
+    }else{
+      chk = el('span', 'chkSpace');   // 줄 맞춤용 빈자리
+    }
 
     var body = el('div', 'body');
     var isOpen = !!ui.open[i.id];
@@ -529,7 +543,7 @@
     var meta = el('div', 'meta');
     meta.appendChild(el('span', 'tag', catName(i.cat)));
     meta.appendChild(el('span', null, '· ' + placeLabel(i.place)));
-    if(i.done && i.doneAt) meta.appendChild(el('span', null, '· 끝냄 ' + dateLabel(i.doneAt)));
+    if(i.done && i.doneAt) meta.appendChild(el('span', null, '· ' + CHECK[i.cat].mark + ' ' + dateLabel(i.doneAt)));
     body.appendChild(meta);
 
     var side = el('div', 'side');
@@ -544,13 +558,13 @@
   }
 
   function toggleDone(id){
-    var i = find(id); if(!i) return;
+    var i = find(id); if(!i || !canCheck(i.cat)) return;
     var prevDone = i.done, prevAt = i.doneAt;
     i.done = !i.done;
     i.doneAt = i.done ? Date.now() : null;
     if(ui.editing === id) ui.editing = null;
     save(); render();
-    toast(i.done ? '끝낸 것으로 옮겼습니다.' : '목록으로 되돌렸습니다.', function(){
+    toast(i.done ? CHECK[i.cat].on : '체크를 풀었습니다.', function(){
       i.done = prevDone; i.doneAt = prevAt; save(); render();
     });
   }
@@ -592,6 +606,7 @@
       if(!t){ toast('내용이 비어 있습니다.'); return; }
       i.text = t;
       i.cat = selC.value;
+      normalize(i);   // 체크 없는 분류로 옮기면 체크 풀림
       i.place = selP.value === ETC ? (etc.value.trim() || '기타') : selP.value;
       ui.editing = null; save(); render();
       toast('수정했습니다.');
@@ -634,7 +649,7 @@
       var del = el('button', 'btn', '지우기'); del.type = 'button';
       del.addEventListener('click', function(){
         if(!confirm('"' + c.name + '" 분류를 지울까요?\n이 분류의 메모는 미분류로 옮겨집니다.')) return;
-        S.items.forEach(function(i){ if(i.cat === c.id) i.cat = NONE; });
+        S.items.forEach(function(i){ if(i.cat === c.id){ i.cat = NONE; normalize(i); } });
         S.cats = S.cats.filter(function(x){ return x !== c; });
         save(); renderSettings(); renderDraft(); render();
       });
@@ -716,7 +731,7 @@
     });
     var have = {}; S.items.forEach(function(i){ have[i.id] = 1; });
     var added = 0;
-    o.items.map(cleanItem).filter(Boolean).forEach(function(i){
+    o.items.map(cleanNorm).filter(Boolean).forEach(function(i){
       if(!have[i.id]){ S.items.push(i); have[i.id] = 1; added++; }
     });
     save(); renderSettings(); renderDraft(); render();
